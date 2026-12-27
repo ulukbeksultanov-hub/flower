@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Цветок для тебя</title>
+<meta name="claude:search" content="Анимация распускающегося розового 3D-цветка из слов «для тебя» на чёрном фоне. Цветок вращается, рассыпается на частицы и появляется снова.">
+<style>
+:root{color-scheme:dark;--bg:#000}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const TEXT = "для*тебя:";   // из чего состоит цветок
+const LOOP = 15, FADE = 10.6; // длина цикла и начало рассыпания, сек
+
+const c = document.getElementById("c"), g = c.getContext("2d");
+let W, H, CW, CH, cols, rows, S;
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  c.width = W * d; c.height = H * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+  S = Math.min(W, H * 0.8) * 0.43;          // радиус цветка
+  CW = Math.max(4.5, S / 36); CH = CW * 1.5; // размер символа
+  cols = Math.ceil(W / CW); rows = Math.ceil(H / CH);
+}
+addEventListener("resize", resize); resize();
+
+// слои: [число лепестков, длина, наклон после раскрытия (0 = лежит)]
+const LAYERS = [[5,1.00,0.18],[5,0.82,0.45],[5,0.64,0.75],[4,0.46,1.05],[3,0.30,1.30]];
+const ease = x => { x = Math.max(0, Math.min(1, x)); return x*x*(3-2*x); };
+
+// точка на лепестке: u - вдоль, v - поперёк
+function petal(l, i, u, v, bloom) {
+  const [k, len, open] = LAYERS[l];
+  const phi = 2*Math.PI*i/k + l*0.65;
+  const tilt = 1.5 + (open - 1.5) * bloom;
+  const r = len * u * Math.cos(tilt);
+  const w = len * 0.62 * Math.pow(Math.sin(Math.PI*Math.min(u*0.86+0.04, 1)), 0.7) * v;
+  const y = len * u * Math.sin(tilt) + 0.22*len*v*v*u + 0.12*u*u*u*len + l*0.02;
+  return [r*Math.cos(phi) - w*Math.sin(phi), y, r*Math.sin(phi) + w*Math.cos(phi)];
+}
+
+// поворот вокруг оси, затем наклон к зрителю, затем перспектива
+function project([x, y, z], yaw) {
+  const a = x*Math.cos(yaw) - z*Math.sin(yaw);
+  const b = x*Math.sin(yaw) + z*Math.cos(yaw);
+  const t = 1.05;
+  const py = y*Math.cos(t) - b*Math.sin(t);
+  const depth = y*Math.sin(t) + b*Math.cos(t);
+  const p = 3.5 / (3.5 - depth);
+  return [W/2 + a*S*p, H*0.48 - (py - 0.1)*S*p, depth];
+}
+
+let parts = null, last = 0;
+function flower(t) {
+  const bloom = ease((t - 0.3) / 4.5), yaw = t * 0.35;
+  const cells = new Map();
+  for (let l = 0; l < LAYERS.length; l++)
+    for (let i = 0; i < LAYERS[l][0]; i++)
+      for (let a = 0; a <= 34; a++)
+        for (let b = 0; b <= 30; b++) {
+          const u = a/34, v = b/15 - 1;
+          const [x, y, d] = project(petal(l, i, u, v, bloom), yaw);
+          const cx = x/CW | 0, cy = y/CH | 0, key = cy*cols + cx;
+          const old = cells.get(key);
+          if (old && old.d >= d) continue;   // z-буфер: берём ближнюю точку
+          // свет: светлые края и кончики, тёмная середина
+          const side = 0.5 + 0.5*Math.sin(2*Math.PI*i/LAYERS[l][0] + l*0.65 + yaw + 2.3);
+          const light = 0.15 + u*0.45 + side*0.3 + (Math.abs(v) > 0.85 ? 0.25 : 0);
+          cells.set(key, {d, cx, cy, light});
+        }
+  return [...cells.values()];
+}
+
+const color = k => k > 0.95 ? "#fff0f7" : k > 0.82 ? "#ff9cc8"
+  : k > 0.62 ? "#f4318a" : k > 0.42 ? "#b8125f" : "#6d0a3a";
+
+function draw(ch, x, y, k) {
+  g.fillStyle = color(k);
+  g.shadowColor = g.fillStyle;
+  g.shadowBlur = k > 0.82 ? 8 : 0;   // свечение только у светлых
+  g.fillText(ch, x, y);
+}
+
+function frame(ms) {
+  const t = ms/1000 % LOOP;
+  const dt = Math.min(0.05, (ms - last)/1000); last = ms;
+  g.globalAlpha = 1; g.shadowBlur = 0;
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  g.font = `bold ${CH}px monospace`; g.textBaseline = "top";
+
+  if (t < FADE) {
+    parts = null;
+    g.globalAlpha = ease(t / 1.2);
+    for (const q of flower(t))
+      draw(TEXT[(q.cx + q.cy*3) % TEXT.length], q.cx*CW, q.cy*CH, q.light);
+    g.fillStyle = "#ffe98a";
+    const [x, y] = project([0, 0.35, 0], 0);
+    if (t > 4) g.fillText("✦", x, y);
+  } else {
+    // рассыпание: каждый символ становится частицей
+    if (!parts) parts = flower(FADE).map(q => ({
+      x: q.cx*CW, y: q.cy*CH, k: q.light,
+      ch: TEXT[(q.cx + q.cy*3) % TEXT.length],
+      vx: (Math.random()-0.5)*90, vy: (Math.random()-0.7)*80,
+      phase: Math.random()*6 }));
+    g.globalAlpha = 1 - ease((t - FADE) / 3.6);
+    for (const p of parts) {
+      p.x += (p.vx + Math.sin(t*3 + p.phase)*18) * dt;
+      p.y += p.vy * dt;
+      draw(p.ch, p.x, p.y, p.k);
+    }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
